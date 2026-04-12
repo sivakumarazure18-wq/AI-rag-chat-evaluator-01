@@ -1,7 +1,7 @@
 # Azure az webapp deployment details
 .azure
 *_env
-
+rag-venv/
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

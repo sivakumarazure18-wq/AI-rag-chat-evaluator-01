@@ -25,10 +25,22 @@ def send_question_to_target(
     response_context_jmespath="context.data_points.text",
 ):
     headers = {"Content-Type": "application/json"}
+    # Primary payload field for compatibility with endpoints requiring `question`
     body = {
+        "question": question,
         "messages": [{"content": question, "role": "user"}],
-        "context": parameters,
     }
+
+    # Preserve your existing payload shape for backwards compatibility.
+    if parameters:
+        # Some targets expect a top-level overrides object.
+        if isinstance(parameters, dict) and "overrides" in parameters:
+            body["overrides"] = parameters["overrides"]
+            # keep legacy context field too so both formats work.
+            body["context"] = {"overrides": parameters["overrides"]}
+        else:
+            body["context"] = parameters
+
     try:
         r = requests.post(url, headers=headers, json=body)
         r.encoding = "utf-8"
@@ -45,7 +57,21 @@ def send_question_to_target(
 
         try:
             answer = jmespath.search(response_answer_jmespath, response_dict)
+            if answer is None:
+                # fallback to common shapes
+                if isinstance(response_dict, dict):
+                    answer = response_dict.get("answer")
+                    if answer is None and isinstance(response_dict.get("message"), dict):
+                        answer = response_dict["message"].get("content")
+
             data_points = jmespath.search(response_context_jmespath, response_dict)
+            if data_points is None and isinstance(response_dict, dict):
+                # fallback to common shapes
+                data_points = response_dict.get("context")
+
+            if answer is None:
+                raise ValueError("Answer is missing")
+
             if isinstance(data_points, dict):
                 context = json.dumps(data_points, ensure_ascii=False)
             elif isinstance(data_points, list):
@@ -54,15 +80,16 @@ def send_question_to_target(
                 # Hopefully it's a string
                 context = data_points
             else:
-                raise ValueError("Context is missing")
-        except Exception:
+                # allow empty context if not available
+                context = ""
+        except Exception as exc:
             raise ValueError(
                 "Response does not adhere to the expected schema. "
                 f"The answer should be accessible via the JMESPath expression '{response_answer_jmespath}' "
                 f"and the context should be accessible via the JMESPath expression '{response_context_jmespath}'. "
                 "Either adjust the app response or adjust send_question_to_target() in evaluate.py "
                 f"to match the actual schema.\nResponse: {response_dict}"
-            )
+            ) from exc
 
         response_obj = {"answer": answer, "context": context, "latency": latency}
         return response_obj
